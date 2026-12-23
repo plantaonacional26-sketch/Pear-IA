@@ -1,0 +1,155 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account, RBAC role, admin permissions, and memory/privacy preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["MASTER", "ADMIN", "USER"] },
+        "permissions": {
+          "type": "object",
+          "description": "Granular admin permission flags controlled strictly by MASTER."
+        },
+        "preferences": {
+          "type": "object",
+          "description": "User-authorized memory and privacy preferences."
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "permissions", "preferences", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "User conversation thread persisted in Firestore.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "messageCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "messageCount", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Individual message inside a user conversation.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "content": { "type": "string", "minLength": 1, "maxLength": 16000 },
+        "sources": { "type": "array", "description": "Bounded web search citations (max 12)." },
+        "knowledgeRefs": { "type": "array", "description": "Bounded knowledge base titles referenced (max 12)." },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "role", "content", "createdAt"]
+    },
+    "KnowledgeDoc": {
+      "title": "KnowledgeDoc",
+      "description": "Official PEAR BRASIL corporate knowledge entry registered by admins.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "content": { "type": "string", "minLength": 1, "maxLength": 24000 },
+        "tags": { "type": "array", "description": "Bounded tag array (max 10)." },
+        "sourceType": { "type": "string", "enum": ["note", "document", "faq", "policy"] },
+        "fileName": { "type": "string", "maxLength": 180 },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "content", "sourceType", "active", "createdBy", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Global PEAR AI configuration, AI personality, feature toggles, and UI customization.",
+      "type": "object",
+      "properties": {
+        "aiName": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "tagline": { "type": "string", "maxLength": 120 },
+        "welcomeTitle": { "type": "string", "maxLength": 140 },
+        "welcomeMessage": { "type": "string", "maxLength": 500 },
+        "systemInstruction": { "type": "string", "maxLength": 6000 },
+        "personalityPreset": { "type": "string", "enum": ["executivo", "tecnico", "criativo", "conciso", "didatico"] },
+        "thinkingLevel": { "type": "string", "enum": ["minimal", "low", "medium", "high"] },
+        "quickPrompts": { "type": "array", "description": "Up to 6 quick prompt suggestions." },
+        "features": { "type": "object" },
+        "theme": { "type": "object" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["aiName", "welcomeMessage", "systemInstruction", "personalityPreset", "thinkingLevel", "features", "theme", "updatedBy", "updatedAt"]
+    },
+    "UsageMetric": {
+      "title": "UsageMetric",
+      "description": "Individual interaction metric entry for admin analytics.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "dateKey": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "usedWebSearch": { "type": "boolean" },
+        "usedVoice": { "type": "boolean" },
+        "usedKnowledge": { "type": "boolean" },
+        "promptChars": { "type": "integer" },
+        "responseChars": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "dateKey", "usedWebSearch", "usedVoice", "usedKnowledge", "promptChars", "responseChars", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only record of administrative actions.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "actorRole": { "type": "string", "enum": ["MASTER", "ADMIN"] },
+        "action": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "targetType": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorEmail", "actorRole", "action", "targetType", "targetId", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "User profiles, roles, permissions, and memory/privacy preferences."
+    },
+    "/users/{userId}/conversations/{conversationId}": {
+      "schema": { "$ref": "Conversation" },
+      "description": "Private conversation threads owned by each user."
+    },
+    "/users/{userId}/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "ChatMessage" },
+      "description": "Messages belonging to a user's conversation thread."
+    },
+    "/knowledge/{docId}": {
+      "schema": { "$ref": "KnowledgeDoc" },
+      "description": "Corporate knowledge base entries managed by MASTER or permitted ADMIN."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "PlatformSettings" },
+      "description": "Platform customization, AI instructions, and feature toggles."
+    },
+    "/usageMetrics/{metricId}": {
+      "schema": { "$ref": "UsageMetric" },
+      "description": "Interaction usage metrics for the admin dashboard."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "AuditLog" },
+      "description": "Append-only administrative audit logs."
+    }
+  }
+}

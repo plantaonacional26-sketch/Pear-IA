@@ -1,0 +1,6 @@
+{
+  "name": "PEAR AI — PEAR BRASIL",
+  "description": "Plataforma oficial de inteligência artificial da PEAR BRASIL com conversa por texto e voz, esfera líquida 3D, base de conhecimentos corporativa, memória persistente e painel administrativo completo.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

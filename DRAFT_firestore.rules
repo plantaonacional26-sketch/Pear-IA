@@ -1,0 +1,381 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-deny global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Hardened Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedMaster() {
+      return isVerified() && request.auth.token.email == 'plantaonacional26@gmail.com';
+    }
+
+    function userDocPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function hasUserProfile() {
+      return exists(userDocPath(request.auth.uid));
+    }
+
+    function callerData() {
+      return get(userDocPath(request.auth.uid)).data;
+    }
+
+    function isMaster() {
+      return isBootstrappedMaster() || (isVerified() && hasUserProfile() && callerData().role == 'MASTER');
+    }
+
+    function isAdminRole() {
+      return isVerified() && hasUserProfile() && (callerData().role == 'MASTER' || callerData().role == 'ADMIN');
+    }
+
+    function hasPermission(permKey) {
+      return isMaster() || (
+        isVerified() &&
+        hasUserProfile() &&
+        callerData().role == 'ADMIN' &&
+        callerData().permissions is map &&
+        callerData().permissions[permKey] == true
+      );
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidPermissions(perms) {
+      return perms is map &&
+        perms.keys().hasAll(['manageKnowledge', 'manageUsers', 'configureAI', 'viewMetrics', 'customizeUI']) &&
+        perms.keys().hasOnly(['manageKnowledge', 'manageUsers', 'configureAI', 'viewMetrics', 'customizeUI']) &&
+        perms.manageKnowledge is bool &&
+        perms.manageUsers is bool &&
+        perms.configureAI is bool &&
+        perms.viewMetrics is bool &&
+        perms.customizeUI is bool;
+    }
+
+    function allPermissionsFalse(perms) {
+      return perms.manageKnowledge == false &&
+        perms.manageUsers == false &&
+        perms.configureAI == false &&
+        perms.viewMetrics == false &&
+        perms.customizeUI == false;
+    }
+
+    function isValidPreferences(prefs) {
+      return prefs is map &&
+        prefs.keys().hasAll(['memoryEnabled', 'voiceAutoSpeak', 'preferredTone', 'customNotes']) &&
+        prefs.keys().hasOnly(['memoryEnabled', 'voiceAutoSpeak', 'preferredTone', 'customNotes']) &&
+        prefs.memoryEnabled is bool &&
+        prefs.voiceAutoSpeak is bool &&
+        prefs.preferredTone is string && prefs.preferredTone.size() <= 40 &&
+        prefs.customNotes is string && prefs.customNotes.size() <= 1500;
+    }
+
+    function isValidUserProfile(data, targetUserId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'permissions', 'preferences', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'role', 'permissions', 'preferences', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == targetUserId && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500)) &&
+        data.role in ['MASTER', 'ADMIN', 'USER'] &&
+        isValidPermissions(data.permissions) &&
+        isValidPreferences(data.preferences) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidConversation(data, ownerUid) {
+      return data.keys().hasAll(['ownerId', 'title', 'messageCount', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'title', 'messageCount', 'createdAt', 'updatedAt']) &&
+        data.ownerId is string && data.ownerId == ownerUid && data.ownerId.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 5000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMessage(data, ownerUid) {
+      return data.keys().hasAll(['ownerId', 'role', 'content', 'createdAt']) &&
+        data.keys().hasOnly(['ownerId', 'role', 'content', 'sources', 'knowledgeRefs', 'createdAt']) &&
+        data.ownerId is string && data.ownerId == ownerUid && data.ownerId.size() <= 128 &&
+        data.role in ['user', 'assistant'] &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 16000 &&
+        (!('sources' in data) || (data.sources is list && data.sources.size() <= 12 && (data.sources.size() == 0 || data.sources[0] is map))) &&
+        (!('knowledgeRefs' in data) || (data.knowledgeRefs is list && data.knowledgeRefs.size() <= 12 && (data.knowledgeRefs.size() == 0 || data.knowledgeRefs[0] is string))) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidKnowledgeDoc(data) {
+      return data.keys().hasAll(['title', 'category', 'content', 'tags', 'sourceType', 'active', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'category', 'content', 'tags', 'sourceType', 'fileName', 'active', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 180 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+        data.content is string && data.content.size() >= 1 && data.content.size() <= 24000 &&
+        data.tags is list && data.tags.size() <= 10 && (data.tags.size() == 0 || data.tags[0] is string) &&
+        data.sourceType in ['note', 'document', 'faq', 'policy'] &&
+        (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 180)) &&
+        data.active is bool &&
+        data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFeatures(f) {
+      return f is map &&
+        f.keys().hasAll(['webSearchEnabled', 'voiceEnabled', 'memoryEnabled', 'knowledgeBaseEnabled', 'fileUploadEnabled']) &&
+        f.keys().hasOnly(['webSearchEnabled', 'voiceEnabled', 'memoryEnabled', 'knowledgeBaseEnabled', 'fileUploadEnabled']) &&
+        f.webSearchEnabled is bool &&
+        f.voiceEnabled is bool &&
+        f.memoryEnabled is bool &&
+        f.knowledgeBaseEnabled is bool &&
+        f.fileUploadEnabled is bool;
+    }
+
+    function isValidTheme(t) {
+      return t is map &&
+        t.keys().hasAll(['primaryColor', 'backgroundColor', 'surfaceColor', 'logoUrl', 'sphereStyle', 'sphereScale', 'animationSpeed', 'animationsEnabled', 'chatBubbleStyle', 'showSphereInChat', 'compactMode']) &&
+        t.keys().hasOnly(['primaryColor', 'backgroundColor', 'surfaceColor', 'logoUrl', 'sphereStyle', 'sphereScale', 'animationSpeed', 'animationsEnabled', 'chatBubbleStyle', 'showSphereInChat', 'compactMode']) &&
+        t.primaryColor is string && t.primaryColor.size() >= 4 && t.primaryColor.size() <= 20 &&
+        t.backgroundColor is string && t.backgroundColor.size() >= 4 && t.backgroundColor.size() <= 20 &&
+        t.surfaceColor is string && t.surfaceColor.size() >= 4 && t.surfaceColor.size() <= 20 &&
+        t.logoUrl is string && t.logoUrl.size() <= 500 &&
+        t.sphereStyle in ['liquid-glass', 'silver-orb', 'pulse-ring', 'reference-image'] &&
+        t.sphereScale is number && t.sphereScale >= 0.6 && t.sphereScale <= 1.4 &&
+        t.animationSpeed is number && t.animationSpeed >= 0.2 && t.animationSpeed <= 2.5 &&
+        t.animationsEnabled is bool &&
+        t.chatBubbleStyle in ['glass', 'minimal', 'bordered'] &&
+        t.showSphereInChat is bool &&
+        t.compactMode is bool;
+    }
+
+    function isValidPlatformSettings(data) {
+      return data.keys().hasAll(['aiName', 'tagline', 'welcomeTitle', 'welcomeMessage', 'systemInstruction', 'personalityPreset', 'thinkingLevel', 'quickPrompts', 'features', 'theme', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['aiName', 'tagline', 'welcomeTitle', 'welcomeMessage', 'systemInstruction', 'personalityPreset', 'thinkingLevel', 'quickPrompts', 'features', 'theme', 'updatedBy', 'updatedAt']) &&
+        data.aiName is string && data.aiName.size() >= 1 && data.aiName.size() <= 60 &&
+        data.tagline is string && data.tagline.size() <= 120 &&
+        data.welcomeTitle is string && data.welcomeTitle.size() <= 140 &&
+        data.welcomeMessage is string && data.welcomeMessage.size() <= 500 &&
+        data.systemInstruction is string && data.systemInstruction.size() <= 6000 &&
+        data.personalityPreset in ['executivo', 'tecnico', 'criativo', 'conciso', 'didatico'] &&
+        data.thinkingLevel in ['minimal', 'low', 'medium', 'high'] &&
+        data.quickPrompts is list && data.quickPrompts.size() <= 6 && (data.quickPrompts.size() == 0 || data.quickPrompts[0] is string) &&
+        isValidFeatures(data.features) &&
+        isValidTheme(data.theme) &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUsageMetric(data) {
+      return data.keys().hasAll(['userId', 'dateKey', 'usedWebSearch', 'usedVoice', 'usedKnowledge', 'promptChars', 'responseChars', 'createdAt']) &&
+        data.keys().hasOnly(['userId', 'dateKey', 'usedWebSearch', 'usedVoice', 'usedKnowledge', 'promptChars', 'responseChars', 'createdAt']) &&
+        data.userId is string && data.userId == request.auth.uid && data.userId.size() <= 128 &&
+        data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+        data.usedWebSearch is bool &&
+        data.usedVoice is bool &&
+        data.usedKnowledge is bool &&
+        data.promptChars is int && data.promptChars >= 0 && data.promptChars <= 500000 &&
+        data.responseChars is int && data.responseChars >= 0 && data.responseChars <= 500000 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorUid', 'actorEmail', 'actorRole', 'action', 'targetType', 'targetId', 'summary', 'createdAt']) &&
+        data.keys().hasOnly(['actorUid', 'actorEmail', 'actorRole', 'action', 'targetType', 'targetId', 'summary', 'createdAt']) &&
+        data.actorUid is string && data.actorUid == request.auth.uid && data.actorUid.size() <= 128 &&
+        data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 200 &&
+        data.actorRole in ['MASTER', 'ADMIN'] &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
+        data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 60 &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 500 &&
+        data.createdAt is timestamp;
+    }
+
+    // ---- Users (PII Protected) ----
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || hasPermission('manageUsers'));
+      allow list: if isVerified() && hasPermission('manageUsers');
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (isBootstrappedMaster() && incoming().role == 'MASTER') ||
+          (!isBootstrappedMaster() && incoming().role == 'USER' && allPermissionsFalse(incoming().permissions))
+        );
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          // Tier 1: Owner updates profile or authorized memory preferences (NEVER role/permissions)
+          (isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'preferences', 'updatedAt'])) ||
+          // Tier 2: MASTER manages any non-master role/permissions
+          (isMaster() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'permissions', 'displayName', 'updatedAt']))
+        );
+
+      allow delete: if isVerified() && isValidId(userId) && isMaster() && existing().role != 'MASTER';
+
+      // ---- User Conversations ----
+      match /conversations/{conversationId} {
+        allow get: if isValidId(userId) && isValidId(conversationId) && isOwner(userId);
+        allow list: if isVerified() && resource.data.ownerId == request.auth.uid && request.auth.uid == userId;
+
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(conversationId) &&
+          isOwner(userId) &&
+          isValidConversation(incoming(), userId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+
+        allow update: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(conversationId) &&
+          isOwner(userId) &&
+          isValidConversation(incoming(), userId) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'messageCount', 'updatedAt']);
+
+        allow delete: if isVerified() && isValidId(userId) && isValidId(conversationId) && isOwner(userId);
+
+        // ---- Messages Subcollection ----
+        match /messages/{messageId} {
+          allow get: if isValidId(userId) && isValidId(conversationId) && isValidId(messageId) && isOwner(userId);
+          allow list: if isVerified() && resource.data.ownerId == request.auth.uid && request.auth.uid == userId;
+
+          allow create: if isVerified() &&
+            isValidId(userId) &&
+            isValidId(conversationId) &&
+            isValidId(messageId) &&
+            isOwner(userId) &&
+            isValidMessage(incoming(), userId) &&
+            incoming().createdAt == request.time &&
+            exists(/databases/$(database)/documents/users/$(userId)/conversations/$(conversationId));
+
+          allow update: if false;
+          allow delete: if isVerified() && isValidId(userId) && isValidId(conversationId) && isValidId(messageId) && isOwner(userId);
+        }
+      }
+    }
+
+    // ---- PEAR BRASIL Knowledge Base ----
+    match /knowledge/{docId} {
+      allow get: if isVerified() && isValidId(docId) && (existing().active == true || hasPermission('manageKnowledge'));
+      allow list: if isVerified() && (resource.data.active == true || hasPermission('manageKnowledge'));
+
+      allow create: if isVerified() &&
+        isValidId(docId) &&
+        isValidKnowledgeDoc(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        hasPermission('manageKnowledge');
+
+      allow update: if isVerified() &&
+        isValidId(docId) &&
+        isValidKnowledgeDoc(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'content', 'tags', 'sourceType', 'fileName', 'active', 'updatedBy', 'updatedAt']) &&
+        hasPermission('manageKnowledge');
+
+      allow delete: if isVerified() && isValidId(docId) && hasPermission('manageKnowledge');
+    }
+
+    // ---- Platform Settings & Customization ----
+    match /settings/{settingId} {
+      allow get: if isVerified() && isValidId(settingId) && settingId == 'platform';
+      allow list: if false;
+
+      allow create: if isVerified() &&
+        isValidId(settingId) &&
+        settingId == 'platform' &&
+        isValidPlatformSettings(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        (isMaster() || hasPermission('configureAI') || hasPermission('customizeUI'));
+
+      allow update: if isVerified() &&
+        isValidId(settingId) &&
+        settingId == 'platform' &&
+        isValidPlatformSettings(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        (
+          (isMaster() && incoming().diff(existing()).affectedKeys().hasOnly(['aiName', 'tagline', 'welcomeTitle', 'welcomeMessage', 'systemInstruction', 'personalityPreset', 'thinkingLevel', 'quickPrompts', 'features', 'theme', 'updatedBy', 'updatedAt'])) ||
+          (hasPermission('configureAI') && incoming().diff(existing()).affectedKeys().hasOnly(['systemInstruction', 'personalityPreset', 'thinkingLevel', 'quickPrompts', 'features', 'updatedBy', 'updatedAt'])) ||
+          (hasPermission('customizeUI') && incoming().diff(existing()).affectedKeys().hasOnly(['aiName', 'tagline', 'welcomeTitle', 'welcomeMessage', 'theme', 'updatedBy', 'updatedAt']))
+        );
+
+      allow delete: if false;
+    }
+
+    // ---- Usage Metrics ----
+    match /usageMetrics/{metricId} {
+      allow get: if isVerified() && isValidId(metricId) && hasPermission('viewMetrics');
+      allow list: if isVerified() && hasPermission('viewMetrics');
+
+      allow create: if isVerified() &&
+        isValidId(metricId) &&
+        isValidUsageMetric(incoming()) &&
+        incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    // ---- Administrative Audit Logs (Append-Only) ----
+    match /auditLogs/{logId} {
+      allow get: if isVerified() && isValidId(logId) && hasPermission('viewMetrics');
+      allow list: if isVerified() && hasPermission('viewMetrics');
+
+      allow create: if isVerified() &&
+        isValidId(logId) &&
+        isValidAuditLog(incoming()) &&
+        incoming().createdAt == request.time &&
+        isAdminRole();
+
+      allow update, delete: if false;
+    }
+  }
+}
